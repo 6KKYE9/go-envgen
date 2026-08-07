@@ -20,7 +20,12 @@ func extractKeys(text string) []string {
 			continue
 		}
 		if eq := strings.Index(line, "="); eq > 0 {
-			keys = append(keys, line[:eq])
+			k := strings.TrimSpace(line[:eq])
+			// shell 风格的 "export KEY=v" 也要认，键名两边的空格得去掉
+			k = strings.TrimSpace(strings.TrimPrefix(k, "export "))
+			if k != "" {
+				keys = append(keys, k)
+			}
 		}
 	}
 	return keys
@@ -32,7 +37,8 @@ func renderTemplate(text string) string {
 	sc := bufio.NewScanner(strings.NewReader(text))
 	for sc.Scan() {
 		line := sc.Text()
-		if eq := strings.Index(line, "="); eq > 0 {
+		// 注释行里带 = 的（像 "# a=b"）以前会被当成键，渲染成 "# a="，把注释吃掉了
+		if eq := strings.Index(line, "="); eq > 0 && !strings.HasPrefix(strings.TrimSpace(line), "#") {
 			b.WriteString(line[:eq])
 			b.WriteString("=\n")
 		} else {
@@ -41,6 +47,16 @@ func renderTemplate(text string) string {
 		}
 	}
 	return b.String()
+}
+
+// readAll 只读一遍文件，并且把错误真的返回出去。
+// 之前是先 Open 判存在、再 ReadFile 读一遍，读的错误还被丢了。
+func readAll(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 func main() {
@@ -53,14 +69,12 @@ func main() {
 			fmt.Fprintln(os.Stderr, "用法: go-envgen -keys <文件.env>")
 			os.Exit(1)
 		}
-		f, err := os.Open(flag.Arg(0))
+		text, err := readAll(flag.Arg(0))
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "打开失败:", err)
+			fmt.Fprintln(os.Stderr, "读取失败:", err)
 			os.Exit(1)
 		}
-		defer f.Close()
-		data, _ := os.ReadFile(flag.Arg(0))
-		for _, k := range extractKeys(string(data)) {
+		for _, k := range extractKeys(text) {
 			fmt.Println(k)
 		}
 		return
@@ -70,12 +84,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "需提供 -tmpl 模板文件")
 		os.Exit(1)
 	}
-	f, err := os.Open(*tmpl)
+	text, err := readAll(*tmpl)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "打开模板失败:", err)
+		fmt.Fprintln(os.Stderr, "读取模板失败:", err)
 		os.Exit(1)
 	}
-	defer f.Close()
-	data, _ := os.ReadFile(*tmpl)
-	fmt.Print(renderTemplate(string(data)))
+	fmt.Print(renderTemplate(text))
 }
